@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="A cozy puzzle game about organizing and arranging objects">
+    <meta property="og:title" content="A Little to The Left - Organize & Arrange">
+    <meta property="og:description" content="Drag and organize colorful books in this relaxing puzzle game">
+    <meta property="og:type" content="website">
+    <title>A Little to The Left - Simple Game</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .game-container {
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            padding: 30px;
+            margin: 20px;
+        }
+
+        .game-title {
+            text-align: center;
+            color: #2c3e50;
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+
+        .instructions {
+            text-align: center;
+            color: #7f8c8d;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+
+        #gameCanvas {
+            border: 2px solid #ecf0f1;
+            border-radius: 10px;
+            cursor: grab;
+            display: block;
+            margin: 0 auto;
+            background: #fefefe;
+        }
+
+        #gameCanvas:active {
+            cursor: grabbing;
+        }
+
+        .status {
+            text-align: center;
+            margin-top: 15px;
+            font-size: 16px;
+            font-weight: bold;
+        }
+
+        .success {
+            color: #27ae60;
+        }
+
+        .playing {
+            color: #3498db;
+        }
+
+        .reset-btn {
+            display: block;
+            margin: 15px auto 0;
+            padding: 10px 20px;
+            background: #3498db;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+
+        .reset-btn:hover {
+            background: #2980b9;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1 class="game-title">A Little to The Left</h1>
+        <p class="instructions">Drag the colored books to organize them by height and color. Make everything look neat and tidy!</p>
+        
+        <canvas id="gameCanvas" width="600" height="400"></canvas>
+        
+        <div id="status" class="status playing">Organize the books to win!</div>
+        <button class="reset-btn" onclick="resetGame()">Shuffle Again</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusDiv = document.getElementById('status');
+
+        // Game state
+        let isDragging = false;
+        let dragObject = null;
+        let dragOffset = { x: 0, y: 0 };
+        let gameWon = false;
+
+        // Book object class
+        class Book {
+            constructor(x, y, width, height, color, title) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.color = color;
+                this.title = title;
+                this.targetX = x; // For win condition
+                this.targetY = y;
+                this.isDragging = false;
+            }
+
+            draw() {
+                // Draw shadow if being dragged
+                if (this.isDragging) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                    ctx.fillRect(this.x + 3, this.y + 3, this.width, this.height);
+                }
+
+                // Draw book body
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+
+                // Draw book spine highlight
+                ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                ctx.fillRect(this.x, this.y, 8, this.height);
+
+                // Draw book outline
+                ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(this.x, this.y, this.width, this.height);
+
+                // Draw title
+                ctx.fillStyle = 'white';
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.title, this.x + this.width/2, this.y + this.height/2 + 4);
+            }
+
+            contains(x, y) {
+                return x >= this.x && x <= this.x + this.width &&
+                       y >= this.y && y <= this.y + this.height;
+            }
+
+            isInTargetPosition() {
+                const tolerance = 15;
+                return Math.abs(this.x - this.targetX) < tolerance &&
+                       Math.abs(this.y - this.targetY) < tolerance;
+            }
+        }
+
+        // Create books with different colors and heights
+        let books = [];
+
+        function initializeBooks() {
+            books = [
+                new Book(100, 200, 40, 120, '#e74c3c', 'Red'),
+                new Book(200, 150, 40, 140, '#f39c12', 'Orange'),
+                new Book(300, 180, 40, 100, '#f1c40f', 'Yellow'),
+                new Book(400, 160, 40, 130, '#2ecc71', 'Green'),
+                new Book(500, 190, 40, 110, '#3498db', 'Blue')
+            ];
+
+            // Set target positions (organized by height)
+            const sortedBooks = [...books].sort((a, b) => b.height - a.height);
+            let startX = 150;
+            const baseY = 250;
+
+            sortedBooks.forEach((book, index) => {
+                book.targetX = startX + (index * 60);
+                book.targetY = baseY - book.height;
+            });
+
+            // Shuffle initial positions
+            shuffleBooks();
+            gameWon = false;
+            updateStatus();
+        }
+
+        function shuffleBooks() {
+            books.forEach(book => {
+                book.x = Math.random() * (canvas.width - book.width);
+                book.y = Math.random() * (canvas.height - book.height - 50) + 50;
+            });
+        }
+
+        function drawShelf() {
+            // Draw a simple shelf
+            ctx.fillStyle = '#8b4513';
+            ctx.fillRect(100, 350, 400, 15);
+            
+            // Shelf shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            ctx.fillRect(105, 365, 390, 5);
+        }
+
+        function drawTargetZones() {
+            if (gameWon) return;
+            
+            // Draw subtle target zones
+            books.forEach(book => {
+                ctx.strokeStyle = 'rgba(52, 152, 219, 0.3)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 5]);
+                ctx.strokeRect(book.targetX, book.targetY, book.width, book.height);
+                ctx.setLineDash([]);
+            });
+        }
+
+        function render() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw background elements
+            drawShelf();
+            drawTargetZones();
+
+            // Draw books (non-dragging first, then dragging one on top)
+            books.filter(book => !book.isDragging).forEach(book => book.draw());
+            books.filter(book => book.isDragging).forEach(book => book.draw());
+        }
+
+        function checkWinCondition() {
+            const allInPosition = books.every(book => book.isInTargetPosition());
+            if (allInPosition && !gameWon) {
+                gameWon = true;
+                updateStatus();
+                
+                // Celebrate with a subtle animation
+                setTimeout(() => {
+                    books.forEach((book, index) => {
+                        setTimeout(() => {
+                            book.y -= 5;
+                            setTimeout(() => book.y += 5, 100);
+                        }, index * 100);
+                    });
+                }, 200);
+            }
+        }
+
+        function updateStatus() {
+            if (gameWon) {
+                statusDiv.textContent = "Perfect! Everything is beautifully organized! 🎉";
+                statusDiv.className = "status success";
+            } else {
+                statusDiv.textContent = "Organize the books to win!";
+                statusDiv.className = "status playing";
+            }
+        }
+
+        // Mouse event handlers
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameWon) return;
+            
+            const mousePos = getMousePos(e);
+            
+            // Find the topmost book under the mouse (reverse order)
+            for (let i = books.length - 1; i >= 0; i--) {
+                if (books[i].contains(mousePos.x, mousePos.y)) {
+                    isDragging = true;
+                    dragObject = books[i];
+                    dragObject.isDragging = true;
+                    dragOffset.x = mousePos.x - dragObject.x;
+                    dragOffset.y = mousePos.y - dragObject.y;
+                    
+                    // Move dragged book to end of array (draw on top)
+                    books.splice(i, 1);
+                    books.push(dragObject);
+                    break;
+                }
+            }
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDragging || !dragObject) return;
+            
+            const mousePos = getMousePos(e);
+            dragObject.x = mousePos.x - dragOffset.x;
+            dragObject.y = mousePos.y - dragOffset.y;
+            
+            // Keep book within canvas bounds
+            dragObject.x = Math.max(0, Math.min(canvas.width - dragObject.width, dragObject.x));
+            dragObject.y = Math.max(0, Math.min(canvas.height - dragObject.height, dragObject.y));
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            if (dragObject) {
+                dragObject.isDragging = false;
+                dragObject = null;
+            }
+            isDragging = false;
+            checkWinCondition();
+        });
+
+        // Touch events for mobile
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent('mousedown', {
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+            canvas.dispatchEvent(mouseEvent);
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent('mousemove', {
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+            canvas.dispatchEvent(mouseEvent);
+        });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            const mouseEvent = new MouseEvent('mouseup', {});
+            canvas.dispatchEvent(mouseEvent);
+        });
+
+        function resetGame() {
+            initializeBooks();
+        }
+
+        // Game loop
+        function gameLoop() {
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Initialize and start the game
+        initializeBooks();
+        gameLoop();
+    </script>
+</body>
+</html>
